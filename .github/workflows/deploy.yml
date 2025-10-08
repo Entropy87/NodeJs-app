@@ -1,10 +1,9 @@
-name: Terraform + Ansible CI/CD with Auto Teardown
+name: Deploy to AWS with Terraform and Ansible
 
 on:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:  # Allows manual trigger
 
 jobs:
   deploy:
@@ -34,17 +33,13 @@ jobs:
         working-directory: ./terra-config
         run: terraform init
 
-      - name: Terraform Validate
-        working-directory: ./terra-config
-        run: terraform validate
-
       - name: Terraform Plan
         working-directory: ./terra-config
-        run: terraform plan -out=tfplan
+        run: terraform plan
 
       - name: Terraform Apply
         working-directory: ./terra-config
-        run: terraform apply -auto-approve tfplan
+        run: terraform apply -auto-approve
 
       - name: Get EC2 Public IP
         id: ec2_ip
@@ -63,7 +58,7 @@ jobs:
       - name: Run Ansible Playbook
         working-directory: ./ansible
         run: |
-          ansible-playbook -i inventory.ini deploy.yml
+          ansible-playbook deploy.yml
 
       # ========== TESTING PHASE ==========
       - name: Wait for Application Startup
@@ -77,17 +72,7 @@ jobs:
           curl -f http://${{ steps.ec2_ip.outputs.public_ip }} || (echo "❌ App not responding" && exit 1)
           echo "✅ Application is healthy!"
 
-      - name: Keep Application Running
+      - name: Display Success Message
         run: |
-          echo "✅ Application deployed successfully!"
-          echo "🌐 Access it at: http://${{ steps.ec2_ip.outputs.public_ip }}"
-          echo "⏳ Keeping alive for 5 minutes for testing..."
-          sleep 300
-
-      # ========== CLEANUP PHASE ==========
-      - name: Terraform Destroy
-        if: always()
-        working-directory: ./terra-config
-        run: |
-          echo "🧹 Cleaning up infrastructure..."
-          terraform destroy -auto-approve
+          echo "✅ Deployment successful!"
+          echo "🌐 Application URL: http://${{ steps.ec2_ip.outputs.public_ip }}"

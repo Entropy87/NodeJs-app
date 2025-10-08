@@ -1,0 +1,105 @@
+---
+- name: Deploy Node.js + Nginx + Redis Application
+  hosts: webservers
+  become: yes
+  
+  tasks:
+    - name: Wait for system to be ready
+      wait_for_connection:
+        timeout: 300
+
+    - name: Update dnf cache
+      dnf:
+        update_cache: yes
+
+    - name: Install required packages
+      dnf:
+        name:
+          - git
+          - docker
+        state: present
+
+    - name: Start and enable Docker service
+      systemd:
+        name: docker
+        state: started
+        enabled: yes
+
+    - name: Add ec2-user to docker group
+      user:
+        name: ec2-user
+        groups: docker
+        append: yes
+
+    - name: Install Docker Compose
+      get_url:
+        url: https://github.com/docker/compose/releases/latest/download/docker-compose-linux-aarch64
+        dest: /usr/local/bin/docker-compose
+        mode: '0755'
+
+    - name: Create symbolic link for docker-compose
+      file:
+        src: /usr/local/bin/docker-compose
+        dest: /usr/bin/docker-compose
+        state: link
+
+    - name: Reset SSH connection to apply group changes
+      meta: reset_connection
+
+    - name: Create application directory
+      file:
+        path: /home/ec2-user/nginx-node-redis
+        state: directory
+        owner: ec2-user
+        group: ec2-user
+
+    - name: Copy docker-compose.yml
+      copy:
+        src: "{{ playbook_dir }}/../docker-compose.yml"
+        dest: /home/ec2-user/nginx-node-redis/docker-compose.yml
+        owner: ec2-user
+        group: ec2-user
+
+    - name: Copy web directory
+      copy:
+        src: "{{ playbook_dir }}/../web/"
+        dest: /home/ec2-user/nginx-node-redis/web/
+        owner: ec2-user
+        group: ec2-user
+
+    - name: Copy nginx directory
+      copy:
+        src: "{{ playbook_dir }}/../nginx/"
+        dest: /home/ec2-user/nginx-node-redis/nginx/
+        owner: ec2-user
+        group: ec2-user
+
+    - name: Stop any existing containers
+      shell: docker-compose down || true
+      args:
+        chdir: /home/ec2-user/nginx-node-redis
+      ignore_errors: yes
+      become_user: ec2-user
+
+    - name: Start application with Docker Compose
+      shell: docker-compose up -d --build
+      args:
+        chdir: /home/ec2-user/nginx-node-redis
+      become_user: ec2-user
+
+    - name: Wait for application to be ready
+      wait_for:
+        port: 80
+        delay: 10
+        timeout: 120
+
+    - name: Display application status
+      shell: docker-compose ps
+      args:
+        chdir: /home/ec2-user/nginx-node-redis
+      register: docker_status
+      become_user: ec2-user
+
+    - name: Show Docker status
+      debug:
+        var: docker_status.stdout_lines

@@ -1,0 +1,93 @@
+name: Terraform + Ansible CI/CD with Auto Teardown
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Setup Ansible
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ansible
+
+      # ========== TERRAFORM PHASE ==========
+      - name: Terraform Init
+        working-directory: ./terra-config
+        run: terraform init
+
+      - name: Terraform Validate
+        working-directory: ./terra-config
+        run: terraform validate
+
+      - name: Terraform Plan
+        working-directory: ./terra-config
+        run: terraform plan -out=tfplan
+
+      - name: Terraform Apply
+        working-directory: ./terra-config
+        run: terraform apply -auto-approve tfplan
+
+      - name: Get EC2 Public IP
+        id: ec2_ip
+        working-directory: ./terra-config
+        run: |
+          PUBLIC_IP=$(terraform output -raw public_ip)
+          echo "public_ip=$PUBLIC_IP" >> $GITHUB_OUTPUT
+          echo "📍 EC2 Instance IP: $PUBLIC_IP"
+
+      # ========== ANSIBLE PHASE ==========
+      - name: Wait for SSH to be ready
+        run: |
+          echo "⏳ Waiting 60 seconds for EC2 instance to be ready..."
+          sleep 60
+
+      - name: Run Ansible Playbook
+        working-directory: ./ansible
+        run: |
+          ansible-playbook -i inventory.ini deploy.yml
+
+      # ========== TESTING PHASE ==========
+      - name: Wait for Application Startup
+        run: |
+          echo "⏳ Waiting 30 seconds for application to fully start..."
+          sleep 30
+
+      - name: Health Check Application
+        run: |
+          echo "🔍 Testing application at http://${{ steps.ec2_ip.outputs.public_ip }}"
+          curl -f http://${{ steps.ec2_ip.outputs.public_ip }} || (echo "❌ App not responding" && exit 1)
+          echo "✅ Application is healthy!"
+
+      - name: Keep Application Running
+        run: |
+          echo "✅ Application deployed successfully!"
+          echo "🌐 Access it at: http://${{ steps.ec2_ip.outputs.public_ip }}"
+          echo "⏳ Keeping alive for 5 minutes for testing..."
+          sleep 300
+
+      # ========== CLEANUP PHASE ==========
+      - name: Terraform Destroy
+        if: always()
+        working-directory: ./terra-config
+        run: |
+          echo "🧹 Cleaning up infrastructure..."
+          terraform destroy -auto-approve
